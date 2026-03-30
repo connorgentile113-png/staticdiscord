@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Static Discord</title>
+    <meta
+      name="description"
+      content="A static Discord-style client powered by Firebase Firestore and Realtime Database."
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: "Segoe UI", sans-serif;
+        background:
+          radial-gradient(circle at top, rgba(88, 101, 242, 0.18), transparent 40%),
+          linear-gradient(180deg, #13141a 0%, #0c0d11 100%);
+        color: #f2f3f5;
+      }
+
+      .boot-screen {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+      }
+
+      .boot-card {
+        width: min(520px, 100%);
+        padding: 32px;
+        border-radius: 24px;
+        background: rgba(24, 26, 34, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+      }
+
+      .boot-card h1 {
+        margin: 0 0 12px;
+        font-size: clamp(2rem, 4vw, 3rem);
+      }
+
+      .boot-card p {
+        margin: 0;
+        color: #b5bac1;
+        line-height: 1.6;
+      }
+
+      .boot-status {
+        margin-top: 18px;
+        font-size: 0.95rem;
+        color: #8ea1e1;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="boot" class="boot-screen">
+      <div class="boot-card">
+        <h1>Static Discord</h1>
+        <p>
+          Starting the Firebase-powered static client. This file can boot from
+          jsDelivr when the repo is published, or from local files while you are
+          editing it in this folder.
+        </p>
+        <p class="boot-status" id="boot-status">Resolving asset source...</p>
+      </div>
+    </div>
+
+    <script>
+      const firebaseConfig = {
+        apiKey: "AIzaSyAWmpkR9oWu80BYrJK3JZy7lAckg_AKALU",
+        authDomain: "staticdiscord1.firebaseapp.com",
+        projectId: "staticdiscord1",
+        storageBucket: "staticdiscord1.firebasestorage.app",
+        messagingSenderId: "613139474558",
+        appId: "1:613139474558:web:7c8e21c32353b81505102f",
+      };
+
+      const bootStatus = document.getElementById("boot-status");
+      const params = new URLSearchParams(window.location.search);
+      const configuredCdn =
+        window.STATIC_DISCORD_CDN_BASE ||
+        params.get("cdn") ||
+        "";
+
+      const bootCandidates = [];
+
+      if (configuredCdn) {
+        bootCandidates.push(configuredCdn.replace(/\/$/, ""));
+      }
+
+      bootCandidates.push(".");
+
+      function loadStyle(url) {
+        return new Promise((resolve, reject) => {
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = url;
+          link.onload = () => resolve(link);
+          link.onerror = () => reject(new Error(`Failed to load stylesheet: ${url}`));
+          document.head.append(link);
+        });
+      }
+
+      function loadScript(url) {
+        return new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = url;
+          script.async = false;
+          script.onload = () => resolve(script);
+          script.onerror = () => reject(new Error(`Failed to load script: ${url}`));
+          document.body.append(script);
+        });
+      }
+
+      async function tryBoot(base) {
+        bootStatus.textContent = `Trying ${base}`;
+
+        await loadStyle(`${base}/styles.css`);
+        await loadScript("https://www.gstatic.com/firebasejs/12.11.0/firebase-app-compat.js");
+        await loadScript("https://www.gstatic.com/firebasejs/12.11.0/firebase-auth-compat.js");
+        await loadScript("https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore-compat.js");
+        await loadScript("https://www.gstatic.com/firebasejs/12.11.0/firebase-database-compat.js");
+        await loadScript(`${base}/firebase-client.js`);
+        await loadScript(`${base}/app.js`);
+
+        if (!window.StaticDiscordApp || !window.StaticDiscordFirebase) {
+          throw new Error("Static Discord scripts loaded but did not register correctly.");
+        }
+
+        return { base };
+      }
+
+      async function main() {
+        let lastError;
+        let loaded = null;
+
+        for (const base of bootCandidates) {
+          try {
+            loaded = await tryBoot(base);
+            break;
+          } catch (error) {
+            lastError = error;
+          }
+        }
+
+        if (!loaded) {
+          bootStatus.textContent =
+            window.location.protocol === "file:"
+              ? "Failed to boot. For standalone index.html use, publish the repo and open with ?cdn=https://cdn.jsdelivr.net/gh/USER/REPO@main."
+              : "Failed to load the app bundle.";
+          console.error(lastError);
+          return;
+        }
+
+        bootStatus.textContent = `Loaded assets from ${loaded.base}`;
+
+        try {
+          await window.StaticDiscordApp.bootstrapApp({
+            firebaseConfig,
+            assetBase: loaded.base,
+          });
+        } catch (error) {
+          bootStatus.textContent = "Failed to initialize Firebase app.";
+          console.error(error);
+        }
+      }
+
+      main();
+    </script>
+  </body>
+</html>
