@@ -89,7 +89,7 @@
       const configuredCdn =
         window.STATIC_DISCORD_CDN_BASE ||
         params.get("cdn") ||
-        "";
+        "https://cdn.jsdelivr.net/gh/connorgentile113-png/staticdiscord@main";
 
       const bootCandidates = [];
 
@@ -155,7 +155,7 @@
         if (!loaded) {
           bootStatus.textContent =
             window.location.protocol === "file:"
-              ? "Failed to boot. For standalone index.html use, publish the repo and open with ?cdn=https://cdn.jsdelivr.net/gh/USER/REPO@main."
+              ? "Failed to boot. For standalone index.html use, publish the repo and open with ?cdn=https://cdn.jsdelivr.net/gh/connorgentile113-png/staticdiscord@main."
               : "Failed to load the app bundle.";
           console.error(lastError);
           return;

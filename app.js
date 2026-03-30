@@ -44,6 +44,7 @@
     activeChannelId: null,
     activeDmThreadId: null,
     activeDmUserId: null,
+    unreadCounts: {},
     rootUnsubscribers: [],
     contextUnsubscribers: [],
     messageUnsubscribers: [],
@@ -580,8 +581,15 @@
     specialViews.forEach(function (item) {
       const button = document.createElement("button");
       button.type = "button";
+      let labelText = item.label;
+      if (item.id === "dms") {
+        const incoming = state.friends.filter(function (f) { return f.status === "incoming"; }).length;
+        if (incoming > 0) {
+          labelText = `@+${incoming}`;
+        }
+      }
       button.className = `server-pill ${state.activeView === item.id ? "is-active" : ""}`;
-      button.textContent = item.label;
+      button.textContent = labelText;
       button.title = item.title;
       button.addEventListener("click", function () {
         state.activeView = item.id;
@@ -637,6 +645,10 @@
       }
       if (isServerOwner()) {
         appendToolbarButton(activeServer.visibility === "public" ? "Make Private" : "Make Public", handleToggleVisibility, "secondary-action");
+        appendToolbarButton("Rename", handleRenameServer, "secondary-action");
+        appendToolbarButton("Delete Server", handleDeleteServer, "secondary-action");
+      } else {
+        appendToolbarButton("Leave Server", handleLeaveServer, "secondary-action");
       }
       appendToolbarButton("Share Link", handleShareLink, "primary-action");
     }
@@ -657,16 +669,59 @@
     }
 
     state.channels.forEach(function (channel) {
+      const row = document.createElement("div");
+      row.className = `channel-row ${channel.id === state.activeChannelId ? "is-active" : ""}`;
+      row.style.display = "flex";
+      row.style.alignItems = "center";
+      row.style.gap = "8px";
+
       const button = document.createElement("button");
       button.type = "button";
-      button.className = `channel-row ${channel.id === state.activeChannelId ? "is-active" : ""}`;
-      button.innerHTML = `<span class="channel-hash">#</span><span>${escapeHtml(channel.name)}</span>`;
+      button.style.flex = "1";
+      button.style.background = "transparent";
+      button.style.border = "0";
+      button.style.color = "inherit";
+      button.style.textAlign = "left";
+      button.style.cursor = "pointer";
+      button.style.display = "flex";
+      button.style.alignItems = "center";
+      button.style.gap = "8px";
+      const unread = (state.unreadCounts || {})[channel.id];
+      const unreadHtml = unread ? `<span class="unread-badge"></span>` : "";
+      button.innerHTML = `<span class="channel-hash">#</span><span class="channel-row__name">${escapeHtml(channel.name)}</span>${unreadHtml}`;
       button.addEventListener("click", function () {
         state.activeChannelId = channel.id;
         subscribeServerMessages();
         rerenderPanel();
       });
-      ui.panelContent.append(button);
+
+      if (canManageChannels()) {
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "channel-delete-btn";
+        deleteBtn.title = "Delete channel";
+        deleteBtn.textContent = "✕";
+        deleteBtn.style.background = "transparent";
+        deleteBtn.style.border = "0";
+        deleteBtn.style.color = "var(--muted)";
+        deleteBtn.style.cursor = "pointer";
+        deleteBtn.style.fontSize = "0.8rem";
+        deleteBtn.style.padding = "4px 6px";
+        deleteBtn.style.borderRadius = "6px";
+        deleteBtn.style.display = "none";
+        deleteBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          handleDeleteChannel(channel);
+        });
+        row.addEventListener("mouseenter", function () { deleteBtn.style.display = "block"; });
+        row.addEventListener("mouseleave", function () { deleteBtn.style.display = "none"; });
+        row.appendChild(button);
+        row.appendChild(deleteBtn);
+      } else {
+        row.appendChild(button);
+      }
+
+      ui.panelContent.appendChild(row);
     });
   }
 
@@ -677,43 +732,35 @@
     appendToolbarButton("New Group", handleCreatePrivateGroup, "secondary-action");
 
     const friends = state.friends;
-    if (!friends.length) {
-      const empty = document.createElement("div");
-      empty.className = "list-empty";
-      empty.textContent = "Add a friend by username to start DMs.";
-      ui.panelContent.append(empty);
-      return;
-    }
+    const incoming = friends.filter(function (f) { return f.status === "incoming"; });
+    const accepted = friends.filter(function (f) { return f.status === "accepted"; });
 
-    friends.forEach(function (friend) {
-      const row = document.createElement("div");
-      row.className = `friend-row ${friend.id === state.activeDmUserId ? "is-active" : ""}`;
+    // Incoming requests section
+    if (incoming.length > 0) {
+      const sectionLabel = document.createElement("div");
+      sectionLabel.className = "eyebrow";
+      sectionLabel.style.marginBottom = "8px";
+      sectionLabel.textContent = "Incoming Requests";
+      ui.panelContent.append(sectionLabel);
 
-      const status = state.presence[friend.id] ? state.presence[friend.id].state || "offline" : "offline";
-      row.innerHTML = `
-        <div class="avatar" style="background:${friend.accent || "#5865f2"}">${escapeHtml(
-          (friend.displayName || "?").slice(0, 1).toUpperCase(),
-        )}</div>
-        <div class="friend-row__body">
-          <div class="friend-row__name">${escapeHtml(friend.displayName || "Friend")}</div>
-          <div class="friend-row__meta">${escapeHtml(friend.status || "unknown")} • ${escapeHtml(status)}</div>
-        </div>
-      `;
+      incoming.forEach(function (friend) {
+        const row = document.createElement("div");
+        row.className = "friend-row";
+        row.innerHTML = `
+          <div class="avatar" style="background:${friend.accent || "#5865f2"}">${escapeHtml(
+            (friend.displayName || "?").slice(0, 1).toUpperCase(),
+          )}</div>
+          <div class="friend-row__body">
+            <div class="friend-row__name">${escapeHtml(friend.displayName || "Friend")}</div>
+            <div class="friend-row__meta">wants to be friends</div>
+          </div>
+        `;
 
-      if (friend.status === "accepted" && friend.dmThreadId) {
-        row.addEventListener("click", function () {
-          state.activeDmThreadId = friend.dmThreadId;
-          state.activeDmUserId = friend.id;
-          refreshContext();
-        });
-      }
-
-      if (friend.status === "incoming") {
-        const action = document.createElement("button");
-        action.type = "button";
-        action.className = "secondary-action friend-row__action";
-        action.textContent = "Accept";
-        action.addEventListener("click", async function (event) {
+        const acceptBtn = document.createElement("button");
+        acceptBtn.type = "button";
+        acceptBtn.className = "primary-action friend-row__action";
+        acceptBtn.textContent = "Accept";
+        acceptBtn.addEventListener("click", async function (event) {
           event.stopPropagation();
           state.activeDmThreadId = await firebaseApi.acceptFriendRequest({
             uid: state.auth.uid,
@@ -722,11 +769,63 @@
           state.activeDmUserId = friend.id;
           refreshContext();
         });
-        row.append(action);
-      }
 
-      ui.panelContent.append(row);
-    });
+        const declineBtn = document.createElement("button");
+        declineBtn.type = "button";
+        declineBtn.className = "secondary-action friend-row__action";
+        declineBtn.textContent = "Decline";
+        declineBtn.addEventListener("click", async function (event) {
+          event.stopPropagation();
+          await firebaseApi.declineFriendRequest({
+            uid: state.auth.uid,
+            friendUid: friend.id,
+          });
+        });
+
+        row.append(acceptBtn);
+        row.append(declineBtn);
+        ui.panelContent.append(row);
+      });
+
+      const spacer = document.createElement("div");
+      spacer.style.height = "16px";
+      ui.panelContent.append(spacer);
+    }
+
+    // Accepted DM channels section
+    if (accepted.length > 0) {
+      const sectionLabel = document.createElement("div");
+      sectionLabel.className = "eyebrow";
+      sectionLabel.style.marginBottom = "8px";
+      sectionLabel.textContent = "Messages";
+      ui.panelContent.append(sectionLabel);
+
+      accepted.forEach(function (friend) {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = `channel-row ${friend.id === state.activeDmUserId ? "is-active" : ""}`;
+        const dmUnread = (state.unreadCounts || {})[friend.dmThreadId] || 0;
+        const unreadDot = dmUnread > 0 ? `<span class="unread-badge"></span>` : "";
+        row.innerHTML = `
+          <span class="channel-hash">@</span>
+          <span class="channel-row__name">${escapeHtml(friend.displayName || "Friend")}</span>
+          ${unreadDot}
+        `;
+        row.addEventListener("click", function () {
+          state.activeDmThreadId = friend.dmThreadId;
+          state.activeDmUserId = friend.id;
+          refreshContext();
+        });
+        ui.panelContent.append(row);
+      });
+    }
+
+    if (friends.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "list-empty";
+      empty.textContent = "Add a friend by username to start DMs.";
+      ui.panelContent.append(empty);
+    }
   }
 
   function renderDiscoverPanel() {
@@ -844,6 +943,47 @@
     });
   }
 
+  async function handleDeleteServer() {
+    const server = getActiveServer();
+    if (!server || !isServerOwner()) {
+      return;
+    }
+
+    const confirm = window.confirm(`Permanently delete "${server.name}"? This cannot be undone.`);
+    if (!confirm) {
+      return;
+    }
+
+    await firebaseApi.deleteServer({ serverId: server.id });
+    state.activeServerId = null;
+    state.activeChannelId = null;
+    refreshContext();
+  }
+
+  async function handleDeleteChannel(channel) {
+    const server = getActiveServer();
+    if (!server || !canManageChannels()) {
+      return;
+    }
+
+    const confirm = window.confirm(`Delete #${channel.name}? Messages will be lost.`);
+    if (!confirm) {
+      return;
+    }
+
+    await firebaseApi.deleteChannel({
+      serverId: server.id,
+      channelId: channel.id,
+    });
+
+    if (state.activeChannelId === channel.id) {
+      state.activeChannelId = null;
+      refreshContext();
+    } else {
+      rerenderPanel();
+    }
+  }
+
   function handleShareLink() {
     const server = getActiveServer();
     if (!server || !server.inviteCode) {
@@ -851,6 +991,115 @@
     }
 
     copyShareLink(server.inviteCode);
+  }
+
+  async function handleRenameServer() {
+    const server = getActiveServer();
+    if (!server || !isServerOwner()) {
+      return;
+    }
+
+    const newName = window.prompt("New server name", server.name);
+    if (!newName || newName === server.name) {
+      return;
+    }
+
+    await firebaseApi.updateServerSettings({
+      serverId: server.id,
+      name: newName.trim().slice(0, 40),
+    });
+  }
+
+  async function handleLeaveServer() {
+    const server = getActiveServer();
+    if (!server) {
+      return;
+    }
+
+    const confirm = window.confirm(`Leave "${server.name}"?`);
+    if (!confirm) {
+      return;
+    }
+
+    await firebaseApi.leaveServer({
+      serverId: server.id,
+      uid: state.auth.uid,
+    });
+
+    state.activeServerId = null;
+    state.activeChannelId = null;
+    state.activeView = "servers";
+    refreshContext();
+  }
+
+  async function handleEditMessage(message) {
+    const newContent = window.prompt("Edit message", message.content);
+    if (newContent === null || newContent === message.content) {
+      return;
+    }
+
+    if (state.activeView === "servers") {
+      await firebaseApi.editMessage({
+        serverId: state.activeServerId,
+        channelId: state.activeChannelId,
+        messageId: message.id,
+        content: newContent.trim(),
+      });
+    } else if (state.activeView === "dms") {
+      await firebaseApi.editDmMessage({
+        threadId: state.activeDmThreadId,
+        messageId: message.id,
+        content: newContent.trim(),
+      });
+    }
+  }
+
+  async function handleDeleteMessage(message) {
+    const confirm = window.confirm("Delete this message?");
+    if (!confirm) {
+      return;
+    }
+
+    if (state.activeView === "servers") {
+      await firebaseApi.deleteMessage({
+        serverId: state.activeServerId,
+        channelId: state.activeChannelId,
+        messageId: message.id,
+      });
+    } else if (state.activeView === "dms") {
+      await firebaseApi.deleteDmMessage({
+        threadId: state.activeDmThreadId,
+        messageId: message.id,
+      });
+    }
+  }
+
+  async function handleReaction(message, emoji) {
+    if (state.activeView === "servers") {
+      await firebaseApi.addReaction({
+        serverId: state.activeServerId,
+        channelId: state.activeChannelId,
+        messageId: message.id,
+        emoji: emoji,
+      });
+    }
+  }
+
+  async function handleKickMember(member) {
+    const server = getActiveServer();
+    if (!server || !isServerOwner()) {
+      return;
+    }
+
+    const confirm = window.confirm(`Remove "${member.displayName}" from the server?`);
+    if (!confirm) {
+      return;
+    }
+
+    await firebaseApi.removeMember({
+      serverId: server.id,
+      memberId: member.id,
+    });
   }
 
   async function handleAddFriend() {
@@ -960,6 +1209,19 @@
       const row = document.createElement("article");
       row.className = "message";
       const time = formatTimestamp(message.createdAt);
+      const isOwn = message.uid === state.auth.uid;
+      const edited = message.editedAt ? " (edited)" : "";
+      const reactions = message.reactions || [];
+
+      let reactionsHtml = "";
+      if (reactions.length > 0) {
+        reactionsHtml = `<div class="message__reactions">`;
+        reactions.forEach(function (r) {
+          reactionsHtml += `<span class="reaction-pill">${r.emoji} <span>${r.count}</span></span>`;
+        });
+        reactionsHtml += `</div>`;
+      }
+
       row.innerHTML = `
         <div class="avatar" style="background:${message.accent || "#5865f2"}">${escapeHtml(
           (message.displayName || "?").slice(0, 1).toUpperCase(),
@@ -967,11 +1229,36 @@
         <div class="message__body">
           <div class="message__meta">
             <strong>${escapeHtml(message.displayName || "Unknown")}</strong>
-            <span>${time}</span>
+            <span>${time}${edited}</span>
           </div>
           <div class="message__content">${escapeHtml(message.content || "")}</div>
+          ${reactionsHtml}
+          <div class="message__actions" data-message-id="${message.id}">
+            <button class="reaction-btn" data-action="react" data-emoji="👍" title="React">👍</button>
+            <button class="reaction-btn" data-action="react" data-emoji="❤️" title="Love">❤️</button>
+            <button class="reaction-btn" data-action="react" data-emoji="😂" title="Laugh">😂</button>
+            <button class="reaction-btn" data-action="react" data-emoji="😮" title="Wow">😮</button>
+            ${isOwn ? `<button class="reaction-btn" data-action="edit" title="Edit">✏️</button>
+            <button class="reaction-btn" data-action="delete" title="Delete">🗑️</button>` : ""}
+          </div>
         </div>
       `;
+
+      const actionsDiv = row.querySelector(".message__actions");
+      actionsDiv.querySelectorAll("button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const action = btn.getAttribute("data-action");
+          if (action === "edit") {
+            handleEditMessage(message);
+          } else if (action === "delete") {
+            handleDeleteMessage(message);
+          } else if (action === "react") {
+            const emoji = btn.getAttribute("data-emoji");
+            handleReaction(message, emoji);
+          }
+        });
+      });
+
       ui.messageList.append(row);
     });
 
@@ -1000,17 +1287,22 @@
         `;
 
         if (isServerOwner() && member.id !== state.auth.uid) {
+          item.style.cursor = "pointer";
           item.addEventListener("click", async function () {
-            const nextRole = window.prompt("Role: owner, moderator, or member", member.role || "member");
-            if (!nextRole || !/^(owner|moderator|member)$/.test(nextRole)) {
-              return;
-            }
+            const action = window.prompt(
+              `Member: ${member.displayName}\nType "role" to change role, "kick" to remove, or cancel to do nothing.`,
+            );
+            if (!action) return;
 
-            await firebaseApi.updateMemberRole({
-              serverId: state.activeServerId,
-              memberId: member.id,
-              role: nextRole,
-            });
+            if (action.trim().toLowerCase() === "kick") {
+              handleKickMember(member);
+            } else if (/^(owner|moderator|member)$/.test(action.trim())) {
+              await firebaseApi.updateMemberRole({
+                serverId: state.activeServerId,
+                memberId: member.id,
+                role: action.trim(),
+              });
+            }
           });
         }
 

@@ -333,18 +333,47 @@
 
     await db.collection("servers").doc(data.serverId).set(update, { merge: true });
 
-    const serverDoc = await db.collection("servers").doc(data.serverId).get();
-    const server = serverDoc.data();
-    if (server && server.inviteCode) {
-      await db.collection("serverInvites").doc(server.inviteCode).set(
-        {
-          serverId: data.serverId,
-          visibility: server.visibility || data.visibility || "private",
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        },
-        { merge: true },
-      );
+    if (typeof data.visibility === "string") {
+      const serverDoc = await db.collection("servers").doc(data.serverId).get();
+      const server = serverDoc.data();
+      if (server && server.inviteCode) {
+        await db.collection("serverInvites").doc(server.inviteCode).set(
+          {
+            serverId: data.serverId,
+            visibility: data.visibility,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true },
+        );
+      }
     }
+  }
+
+  async function deleteServer(data) {
+    const serverDoc = await db.collection("servers").doc(data.serverId).get();
+    const server = serverDoc.data() || {};
+    if (server.inviteCode) {
+      await db.collection("serverInvites").doc(server.inviteCode).delete();
+    }
+    await db.collection("servers").doc(data.serverId).delete();
+  }
+
+  async function deleteChannel(data) {
+    const messagesSnap = await db
+      .collection("servers")
+      .doc(data.serverId)
+      .collection("channels")
+      .doc(data.channelId)
+      .collection("messages")
+      .get();
+
+    const batch = db.batch();
+    messagesSnap.docs.forEach(function (doc) {
+      batch.delete(doc.ref);
+    });
+    await batch.commit();
+
+    await db.collection("servers").doc(data.serverId).collection("channels").doc(data.channelId).delete();
   }
 
   async function createPrivateServerWithFriends(data) {
@@ -407,6 +436,80 @@
       });
   }
 
+  async function editMessage(data) {
+    await db
+      .collection("servers")
+      .doc(data.serverId)
+      .collection("channels")
+      .doc(data.channelId)
+      .collection("messages")
+      .doc(data.messageId)
+      .set(
+        {
+          content: data.content,
+          editedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+  }
+
+  async function deleteMessage(data) {
+    await db
+      .collection("servers")
+      .doc(data.serverId)
+      .collection("channels")
+      .doc(data.channelId)
+      .collection("messages")
+      .doc(data.messageId)
+      .delete();
+  }
+
+  async function addReaction(data) {
+    const reactionRef = db
+      .collection("servers")
+      .doc(data.serverId)
+      .collection("channels")
+      .doc(data.channelId)
+      .collection("messages")
+      .doc(data.messageId)
+      .collection("reactions")
+      .doc(data.emoji);
+
+    const doc = await reactionRef.get();
+    const count = doc.exists ? (doc.data().count || 0) : 0;
+
+    await reactionRef.set({
+      emoji: data.emoji,
+      count: count + 1,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  async function removeReaction(data) {
+    const reactionRef = db
+      .collection("servers")
+      .doc(data.serverId)
+      .collection("channels")
+      .doc(data.channelId)
+      .collection("messages")
+      .doc(data.messageId)
+      .collection("reactions")
+      .doc(data.emoji);
+
+    const doc = await reactionRef.get();
+    const currentCount = doc.exists ? (doc.data().count || 0) : 0;
+
+    if (currentCount <= 1) {
+      await reactionRef.delete();
+    } else {
+      await reactionRef.set({
+        emoji: data.emoji,
+        count: currentCount - 1,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+  }
+
   async function sendDmMessage(data) {
     await db.collection("dmThreads").doc(data.threadId).collection("messages").add({
       uid: data.uid,
@@ -438,6 +541,30 @@
           );
       }),
     );
+  }
+
+  async function editDmMessage(data) {
+    await db
+      .collection("dmThreads")
+      .doc(data.threadId)
+      .collection("messages")
+      .doc(data.messageId)
+      .set(
+        {
+          content: data.content,
+          editedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+  }
+
+  async function deleteDmMessage(data) {
+    await db
+      .collection("dmThreads")
+      .doc(data.threadId)
+      .collection("messages")
+      .doc(data.messageId)
+      .delete();
   }
 
   async function createFriendRequest(data) {
@@ -514,6 +641,13 @@
     return threadId;
   }
 
+  async function declineFriendRequest(data) {
+    await Promise.all([
+      db.collection("users").doc(data.uid).collection("friends").doc(data.friendUid).delete(),
+      db.collection("users").doc(data.friendUid).collection("friends").doc(data.uid).delete(),
+    ]);
+  }
+
   async function updateMemberRole(data) {
     await Promise.all([
       db.collection("servers").doc(data.serverId).collection("members").doc(data.memberId).set(
@@ -530,6 +664,20 @@
         },
         { merge: true },
       ),
+    ]);
+  }
+
+  async function removeMember(data) {
+    await Promise.all([
+      db.collection("servers").doc(data.serverId).collection("members").doc(data.memberId).delete(),
+      db.collection("users").doc(data.memberId).collection("memberships").doc(data.serverId).delete(),
+    ]);
+  }
+
+  async function leaveServer(data) {
+    await Promise.all([
+      db.collection("servers").doc(data.serverId).collection("members").doc(data.uid).delete(),
+      db.collection("users").doc(data.uid).collection("memberships").doc(data.serverId).delete(),
     ]);
   }
 
@@ -746,13 +894,24 @@
     listenTyping: listenTyping,
     createServer: createServer,
     updateServerSettings: updateServerSettings,
+    deleteServer: deleteServer,
+    deleteChannel: deleteChannel,
     createPrivateServerWithFriends: createPrivateServerWithFriends,
     createChannel: createChannel,
     sendMessage: sendMessage,
+    editMessage: editMessage,
+    deleteMessage: deleteMessage,
+    addReaction: addReaction,
+    removeReaction: removeReaction,
     sendDmMessage: sendDmMessage,
+    editDmMessage: editDmMessage,
+    deleteDmMessage: deleteDmMessage,
     createFriendRequest: createFriendRequest,
     acceptFriendRequest: acceptFriendRequest,
+    declineFriendRequest: declineFriendRequest,
     updateMemberRole: updateMemberRole,
+    removeMember: removeMember,
+    leaveServer: leaveServer,
     joinPublicServer: joinPublicServer,
     joinServerByInvite: joinServerByInvite,
     setActiveLocation: setActiveLocation,
